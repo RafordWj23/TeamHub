@@ -76,4 +76,29 @@ describe('TeamHub API', () => {
     const res = await request(app).post('/api/events/' + eventId + '/rsvp').set('Authorization', 'Bearer ' + token).send({ status: 'banana' });
     expect(res.statusCode).toBe(400);
   });
+    test('roster lists the captain', async () => {
+    const res = await request(app).get('/api/teams/' + teamId + '/members').set('Authorization', 'Bearer ' + token);
+    expect(res.statusCode).toBe(200);
+    expect(res.body[0].role).toBe('captain');
+  });
+
+  test('attendance lists each team member with a status', async () => {
+    const res = await request(app).get('/api/events/' + eventId + '/attendance').set('Authorization', 'Bearer ' + token);
+    expect(res.statusCode).toBe(200);
+    expect(res.body[0].status).toBe('going');
+  });
+
+  test('captain can cancel an event', async () => {
+    const res = await request(app).post('/api/events/' + eventId + '/cancel').set('Authorization', 'Bearer ' + token);
+    expect(res.statusCode).toBe(200);
+    const list = await request(app).get('/api/teams/' + teamId + '/events').set('Authorization', 'Bearer ' + token);
+    expect(list.body.find((e) => e.id === eventId).cancelled).toBe(true);
+  });
+
+  test('captain can post and read announcements', async () => {
+    const post = await request(app).post('/api/teams/' + teamId + '/announcements').set('Authorization', 'Bearer ' + token).send({ message: 'Practice moved to 6pm' });
+    expect(post.statusCode).toBe(200);
+    const list = await request(app).get('/api/teams/' + teamId + '/announcements').set('Authorization', 'Bearer ' + token);
+    expect(list.body[0].message).toBe('Practice moved to 6pm');
+  });
 });

@@ -39,6 +39,14 @@ pool.init = async () => {
       status TEXT NOT NULL,
       PRIMARY KEY (event_id, user_id)
     );
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS cancelled BOOLEAN DEFAULT false;
+    CREATE TABLE IF NOT EXISTS announcements (
+      id SERIAL PRIMARY KEY,
+      team_id INT REFERENCES teams(id),
+      user_id INT REFERENCES users(id),
+      message TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    );
   `);
 };
 
