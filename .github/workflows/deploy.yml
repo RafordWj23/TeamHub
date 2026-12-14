@@ -1,0 +1,87 @@
+name: TeamHub CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: teamhub
+          POSTGRES_PASSWORD: teamhub
+          POSTGRES_DB: teamhub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U teamhub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Backend tests
+        working-directory: backend
+        env:
+          DATABASE_URL: postgres://teamhub:teamhub@localhost:5432/teamhub
+          JWT_SECRET: test-secret
+        run: |
+          npm ci
+          npm test
+      - name: Frontend tests
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/880809135221/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+          service_account: github-deployer@project-6a728f9f-ec93-4cb3-acb.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy backend
+        run: |
+          gcloud run deploy teamhub-backend \
+            --source backend \
+            --project ${{ secrets.GCP_PROJECT_ID }} \
+            --region ${{ secrets.GCP_REGION }} \
+            --allow-unauthenticated \
+            --set-env-vars "DATABASE_URL=${{ secrets.DATABASE_URL }},DATABASE_SSL=true,JWT_SECRET=${{ secrets.JWT_SECRET }}"
+
+      - name: Health check, roll back if it fails
+        run: |
+          URL=$(gcloud run services describe teamhub-backend --project ${{ secrets.GCP_PROJECT_ID }} --region ${{ secrets.GCP_REGION }} --format='value(status.url)')
+          for i in 1 2 3 4 5; do
+            if curl -sf "$URL/api/health"; then exit 0; fi
+            sleep 5
+          done
+          echo 'Health check failed. Rolling back.'
+          PREV=$(gcloud run revisions list --service teamhub-backend --project ${{ secrets.GCP_PROJECT_ID }} --region ${{ secrets.GCP_REGION }} --format='value(metadata.name)' --limit=2 | tail -n 1)
+          gcloud run services update-traffic teamhub-backend --project ${{ secrets.GCP_PROJECT_ID }} --region ${{ secrets.GCP_REGION }} --to-revisions $PREV=100
+          exit 1
+
+      - name: Build and deploy frontend
+        env:
+          IMAGE: ${{ secrets.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/cloud-run-source-deploy/teamhub-frontend
+        run: |
+          URL=$(gcloud run services describe teamhub-backend --project ${{ secrets.GCP_PROJECT_ID }} --region ${{ secrets.GCP_REGION }} --format='value(status.url)')
+          gcloud builds submit frontend --project ${{ secrets.GCP_PROJECT_ID }} --config frontend/cloudbuild.yaml --substitutions _API_URL=$URL,_IMAGE=$IMAGE
+          gcloud run deploy teamhub-frontend --image $IMAGE --project ${{ secrets.GCP_PROJECT_ID }} --region ${{ secrets.GCP_REGION }} --allow-unauthenticated --port 80
