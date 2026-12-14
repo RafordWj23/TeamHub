@@ -118,6 +118,10 @@ app.post('/api/events/:id/rsvp', auth, async (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
-pool.init()
-  .then(() => app.listen(PORT, () => console.log('Backend running on port ' + PORT)))
-  .catch((err) => { console.error(err); process.exit(1); });
+if (require.main === module) {
+  pool.init()
+    .then(() => app.listen(PORT, () => console.log('Backend running on port ' + PORT)))
+    .catch((err) => { console.error(err); process.exit(1); });
+}
+
+module.exports = app;
